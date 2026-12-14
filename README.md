@@ -14,7 +14,7 @@
 
 
 
-A custom Home Assistant Lovelace card that shows your recently added movies and TV shows from Emby. Auto-cycles through items with poster art, blurred background, synopsis, ratings, and color-coded indicators.
+A custom Home Assistant Lovelace card that shows your recently added movies and TV shows from Emby. Auto-cycles through items with poster art, blurred background, synopsis, ratings, and colour-coded indicators.
 
 [![HACS](https://img.shields.io/badge/HACS-Custom-blue)](https://github.com/hacs/integration)
 ![Platform](https://img.shields.io/badge/Platform-Home_Assistant-blue)
@@ -29,7 +29,7 @@ A custom Home Assistant Lovelace card that shows your recently added movies and 
 - Interleaved cycling — alternates between movies and TV shows
 - Poster art with blurred background transitions
 - Synopsis, ratings, genre, and "time ago" for each item
-- Color-coded dots — gold for movies, blue for TV shows
+- Colour-coded dots — gold for movies, Emby green for TV shows
 - Connects directly to your Emby server via its API
 - Deduplicates TV shows — only shows the most recent entry per series
 - **Visual editor** — configure the card through a graphical UI, no YAML required
@@ -86,7 +86,7 @@ movies_count: 5
 shows_count: 5
 cycle_interval: 8
 title: Recently Added
-tmdb_api_key: YOUR_TMDB_READ_ACCESS_TOKEN  # Optional: enables trailer button for movies
+tmdb_api_key: YOUR_TMDB_READ_ACCESS_TOKEN  # Optional: enables the trailer button for movies and TV shows
 ```
 
 For best results, set the card to span the full width of a section and give it plenty of vertical space (e.g., 8+ grid rows).
@@ -100,9 +100,10 @@ For best results, set the card to span the full width of a section and give it p
 | `user_id` | string | optional | Your Emby user ID (see below — leave blank to auto-detect the first user) |
 | `movies_count` | number | `5` | Number of recently added movies to display |
 | `shows_count` | number | `5` | Number of recently added TV shows to display |
+| `refresh_interval` | number | `30` | Minutes between re-fetching your library, so new additions appear without reloading the page. `0` turns refreshing off |
 | `cycle_interval` | number | `8` | Seconds between cycling to the next item |
 | `title` | string | `"Recently Added"` | Header text (set to empty string to hide) |
-| `tmdb_api_key` | string | Empty (trailers disabled) | TMDB Read Access Token — enables the trailer button on movies |
+| `tmdb_api_key` | string | Empty (trailers disabled) | TMDB Read Access Token — enables the trailer button on movies and TV shows |
 | `fill_height` | boolean | `true` | When enabled, card stretches to fill its container. Disable if the card appears collapsed |
 | `card_height` | number | `300` | Card height in pixels (only used when `fill_height` is `false`) |
 
@@ -161,7 +162,7 @@ The card uses Emby's `ProviderIds` (TMDB and IMDB IDs included in each item's me
 4. Once approved, copy the **Read Access Token** (the long string starting with `eyJ...`) — not the shorter API Key
 5. Add it to your card config as `tmdb_api_key`
 
-The card uses TMDB to look up movie trailers by matching the media's TMDB ID. Trailer results are cached so each movie is only looked up once.
+The card uses TMDB to look up trailers by matching the media's TMDB ID (or IMDB ID for movies). Trailer results are cached so each movie or season is only looked up once.
 
 ---
 
@@ -194,3 +195,11 @@ The card uses TMDB to look up movie trailers by matching the media's TMDB ID. Tr
 Built by Sam Russell — AI used in development.
 
 YouTube trailer embedding approach adapted from [ha-youtubevideocard](https://github.com/loryanstrant/ha-youtubevideocard) by [loryanstrant](https://github.com/loryanstrant).
+
+## Development
+
+The card is a single file with no build step. Its behaviour is tested with Node 20 or later:
+
+```
+node --test test/card.test.mjs
+```

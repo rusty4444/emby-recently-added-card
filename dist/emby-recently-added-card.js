@@ -6,6 +6,19 @@
  * Adapted from jellyfin-recently-added-card by Perplexity Computer.
  */
 
+// Escape text for use inside an HTML template string.
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}
+
+// Quote and escape a value for CSS url(), so brackets, quotes or spaces in a
+// URL can't break the background image.
+function cssUrl(value) {
+  return `url("${String(value).replace(/[\\"\n\r]/g, (ch) => '\\' + ch.charCodeAt(0).toString(16) + ' ')}")`;
+}
+
 class EmbyRecentlyAddedCard extends HTMLElement {
   constructor() {
     super();
@@ -13,6 +26,9 @@ class EmbyRecentlyAddedCard extends HTMLElement {
     this._items = [];
     this._currentIndex = 0;
     this._cycleTimer = null;
+    this._refreshTimer = null;
+    this._fetchGeneration = 0;
+    this._trailerOpen = false;
     this._config = {};
     this._userId = null; // cached userId
     this._trailerCache = {}; // tmdbId → YouTube URL or null
@@ -30,15 +46,15 @@ class EmbyRecentlyAddedCard extends HTMLElement {
       movies_count: config.movies_count || 5,
       shows_count: config.shows_count || 5,
       cycle_interval: config.cycle_interval || 8,
+      refresh_interval: config.refresh_interval ?? 30,
       title: config.title !== undefined ? config.title : 'Recently Added',
       tmdb_api_key: config.tmdb_api_key || null,
       ...config,
     };
 
-    // Pre-seed cached userId from config if provided
-    if (this._config.user_id) {
-      this._userId = this._config.user_id;
-    }
+    // Use the configured userId, or look it up again: a userId cached from an
+    // earlier config may belong to a different server or user.
+    this._userId = this._config.user_id || null;
 
     // Apply fixed-height class if fill_height is disabled
     if (this._config.fill_height === false) {
@@ -51,6 +67,25 @@ class EmbyRecentlyAddedCard extends HTMLElement {
 
     this._render();
     this._fetchData();
+    this._startRefresh();
+  }
+
+  // Re-fetch the library every refresh_interval minutes (0 turns it off), so
+  // a dashboard left open picks up new additions without a page reload.
+  _startRefresh() {
+    if (this._refreshTimer) clearInterval(this._refreshTimer);
+    this._refreshTimer = null;
+    const minutes = Number(this._config.refresh_interval);
+    if (!(minutes > 0)) return;
+    this._refreshTimer = setInterval(() => this._fetchData(), minutes * 60000);
+  }
+
+  // Home Assistant detaches cards when you switch views and re-attaches them
+  // when you come back. disconnectedCallback stops the timers, so restart them.
+  connectedCallback() {
+    if (!this._config.emby_url) return;
+    if (!this._cycleTimer && !this._trailerOpen) this._startCycle();
+    if (!this._refreshTimer) this._startRefresh();
   }
 
   set hass(hass) {
@@ -93,6 +128,9 @@ class EmbyRecentlyAddedCard extends HTMLElement {
   // ── Data fetching ────────────────────────────────────────────────────────
 
   async _fetchData() {
+    // A newer fetch (for example after the config changes in the editor)
+    // supersedes this one; its results must not overwrite the newer ones.
+    const generation = ++this._fetchGeneration;
     try {
       const base = this._config.emby_url.replace(/\/$/, '');
       const key = this._config.api_key;
@@ -260,11 +298,15 @@ class EmbyRecentlyAddedCard extends HTMLElement {
         if (i < tvDisplayItems.length) interleaved.push(tvDisplayItems[i]);
       }
 
+      if (generation !== this._fetchGeneration) return;
       this._items = interleaved;
       this._currentIndex = 0;
+      const errEl = this.shadowRoot.querySelector('.error-msg');
+      if (errEl) errEl.style.display = 'none';
       this._updateDisplay();
-      this._startCycle();
+      if (!this._trailerOpen) this._startCycle();
     } catch (err) {
+      if (generation !== this._fetchGeneration) return;
       console.warn('Emby Recently Added Card: Fetch error', err);
       const errEl = this.shadowRoot.querySelector('.error-msg');
       if (errEl) {
@@ -299,11 +341,11 @@ class EmbyRecentlyAddedCard extends HTMLElement {
     if (bgNew) {
       const artSrc = item.art || item.thumb;
       if (artSrc) {
-        bgNew.style.backgroundImage = `url(${artSrc})`;
+        bgNew.style.backgroundImage = cssUrl(artSrc);
       }
       bgNew.classList.add('active');
       setTimeout(() => {
-        if (bgEl && artSrc) bgEl.style.backgroundImage = `url(${artSrc})`;
+        if (bgEl && artSrc) bgEl.style.backgroundImage = cssUrl(artSrc);
         bgNew.classList.remove('active');
       }, 800);
     }
@@ -574,6 +616,8 @@ class EmbyRecentlyAddedCard extends HTMLElement {
   _playTrailer(url) {
     const ytId = this._getYouTubeId(url);
     if (!ytId) return;
+    // Pause cycling (a library refresh must not restart it under the trailer)
+    this._trailerOpen = true;
     if (this._cycleTimer) { clearInterval(this._cycleTimer); this._cycleTimer = null; }
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;background:rgba(0,0,0,0.92);z-index:99999;display:flex;align-items:center;justify-content:center;cursor:pointer;';
@@ -593,7 +637,8 @@ class EmbyRecentlyAddedCard extends HTMLElement {
     const close = () => {
       if (self._ytPlayer) { try { self._ytPlayer.destroy(); } catch(e) {} self._ytPlayer = null; }
       overlay.remove();
-      self._startCycle();
+      self._trailerOpen = false;
+      if (self.isConnected) self._startCycle();
     };
     closeBtn.addEventListener('click', (e) => { e.stopPropagation(); close(); });
     overlay.addEventListener('click', close);
@@ -1037,7 +1082,7 @@ class EmbyRecentlyAddedCard extends HTMLElement {
             <div class="header">
               <span class="header-title">
                 ${embyLogo}
-                ${title}
+                ${escapeHtml(title)}
               </span>
               <button class="trailer-btn" id="trailerBtn">
                 <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
@@ -1088,6 +1133,7 @@ class EmbyRecentlyAddedCard extends HTMLElement {
       movies_count: 5,
       shows_count: 5,
       cycle_interval: 8,
+      refresh_interval: 30,
       title: 'Recently Added',
       fill_height: true,
     };
@@ -1133,6 +1179,10 @@ class EmbyRecentlyAddedCard extends HTMLElement {
               selector: { number: { min: 3, max: 60, mode: 'box', unit_of_measurement: 'seconds' } },
             },
             {
+              name: 'refresh_interval',
+              selector: { number: { min: 0, max: 1440, mode: 'box', unit_of_measurement: 'minutes' } },
+            },
+            {
               name: 'title',
               selector: { text: {} },
             },
@@ -1159,6 +1209,7 @@ class EmbyRecentlyAddedCard extends HTMLElement {
           movies_count: 'Number of Movies',
           shows_count: 'Number of TV Shows',
           cycle_interval: 'Cycle Interval',
+          refresh_interval: 'Refresh Interval',
           title: 'Card Title',
           tmdb_api_key: 'TMDB API Key (for trailers)',
           fill_height: 'Fill Container Height',
@@ -1172,6 +1223,7 @@ class EmbyRecentlyAddedCard extends HTMLElement {
           api_key: 'Emby Dashboard → Advanced → API Keys',
           user_id: 'Optional — auto-detected if left blank',
           tmdb_api_key: 'Optional — enables trailer button. Get a free key at themoviedb.org',
+          refresh_interval: 'Minutes between library refreshes. 0 turns refreshing off. Default: 30',
           fill_height: 'Enable if your card has proper height. Disable if the card appears collapsed/too short.',
           card_height: 'Height in pixels when Fill Container Height is off. Default: 300',
         };
@@ -1184,6 +1236,10 @@ class EmbyRecentlyAddedCard extends HTMLElement {
     if (this._cycleTimer) {
       clearInterval(this._cycleTimer);
       this._cycleTimer = null;
+    }
+    if (this._refreshTimer) {
+      clearInterval(this._refreshTimer);
+      this._refreshTimer = null;
     }
   }
 }
